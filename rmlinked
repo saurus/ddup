@@ -1,11 +1,26 @@
 #!/bin/sh
+CMD=echo
+E="dry run!"
+DOPRINT=""
+DOEXEC=""
+if [ "$1" == "-f" ]; then
+    CMD="rm -f"
+    E="!!! EXECUTING !!!"
+    DOPRINT"-print"
+    DOEXEC="-exec rm -f {} ;"
+fi
+
+
 echo "rmlinked: delete files with more than one hard link"
 echo "          (useful to remove duplicates after using ddup)"
 echo ""
-echo -n "you are in `pwd` direcory. Are you sure do you want to continue? "
+echo "          use '-f' switch to really execute: now " $E
+echo -n "you are in `pwd` direcory. Are you sure do you want to continue? type 'y' or press Ctrl-C: "
+
 read x
 if [ x$x == xy ]; then
-    find . -type f -links +1 -exec rm -f \{\} \;
+    #find . -type f -links +1 -exec $CMD \{\} \;
+    find . -type f -links +1 -print $DOEXEC
 else
     echo aborted.
 fi

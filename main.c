@@ -317,6 +317,17 @@ static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED
 	}
 }
 
+static char *bname(char *name) {
+	char *res = strrchr(name, '/');
+	
+	if (res) 
+	    res++;
+	else 
+	    res = name;
+	    
+	return res;
+}
+
 // how this works:
 // - read file names from standard input
 // - group files by size, skipping files with the same inode
@@ -329,12 +340,15 @@ int main(int argc, char **argv)
 	char name[FILENAME_LENGTH];
 	struct stat st;
 	GHashTable *htInodes = g_hash_table_new(NULL, NULL);
-	GHashTable *htSize = g_hash_table_new(NULL, NULL);
+	GHashTable *htSize = g_hash_table_new(g_str_hash, g_str_equal);
 	struct filedata fd;
+	int dogroupbyname = 0;
 
 	for (char **a = (argv+1); *a != NULL; a++) {
 		if (strcmp(*a, "-h") == 0) {
-			printf ("usage:\n    ddup [-f formatstring] [-testformat] [-t]\n");
+			printf ("usage:\n    ddup [-f formatstring] [-testformat] [-t] [-n]\n");
+			printf ("            -t: output stats\n");
+			printf ("            -n: check only for files with same name\n");
 			return 0;
 		}
 		if (strcmp(*a, "-testformat") == 0) {
@@ -356,6 +370,8 @@ int main(int argc, char **argv)
 		
 		if (strcmp(*a, "-t") == 0)
 		    dostatus = 1;
+		if (strcmp(*a, "-n") == 0)
+		    dogroupbyname = 1;
 	}
 	
 	while (fgets(name, FILENAME_LENGTH, stdin)) {
@@ -393,14 +409,21 @@ int main(int argc, char **argv)
 		fd.md5start = NULL;
 		fd.name = strdup(name);
 		fd.equalto = NULL;
+		char *basename = "";
+		char *key;
 		
-		struct group_same_size *g = g_hash_table_lookup(htSize, (gpointer)fd.size);
+		if (dogroupbyname)
+		    basename = bname(name);
+		key = malloc(strlen(basename) + 16);
+		sprintf(key, "%12lld %s", fd.size, basename);
+		
+		struct group_same_size *g = g_hash_table_lookup(htSize, (gpointer)key);
 		if (!g)
 		{
 			g = malloc(sizeof(struct group_same_size));
 			g->arr = g_array_new(FALSE, FALSE, sizeof(struct filedata));
 			g->ht = NULL;
-			g_hash_table_insert(htSize, (gpointer)fd.size, g);
+			g_hash_table_insert(htSize, (gpointer)key, g);
 		}
 		g_array_append_val(g->arr, fd);
 		count++;
