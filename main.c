@@ -189,9 +189,9 @@ static int copy_string(char *output, size_t size, const char *source, int doQuot
 	}
 }
 
-static int copy_int(char *output, size_t size, int value)
+static int copy_int(char *output, size_t size, long long value)
 {
-	int len = snprintf(output, size, "%d", value);
+	int len = snprintf(output, size, "%lld", value);
 
 	if (len >= size)
 		return -1;
