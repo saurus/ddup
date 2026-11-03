@@ -77,7 +77,7 @@ static char *quote_filename(const char *name, char *outbuf, int buflen)
 			break;
 		}
 		outbuf[j++] = name[i++];	
-	} while (name[i] != '\0' || j >= buflen - 2);
+	} while (name[i] != '\0' && j < buflen - 2);
 	
 	if (name[i] != '\0') {
 		fprintf(stderr, "output buffer too small to quote: %s.\n", name);
