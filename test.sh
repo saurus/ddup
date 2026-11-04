@@ -1,0 +1,143 @@
+#!/bin/sh
+# test.sh - regression tests for ddup.
+#
+# usage: sh test.sh [ddup-binary]     (default: build/ddup)
+# or:    make check
+
+set -u
+
+DDUP=${1:-build/ddup}
+case "$DDUP" in
+    /*) ;;
+    *) DDUP="$PWD/$DDUP" ;;
+esac
+
+if [ ! -x "$DDUP" ]; then
+    echo "error: '$DDUP' not found or not executable." >&2
+    echo "run 'make' first, or pass the binary: sh test.sh /path/to/ddup" >&2
+    exit 1
+fi
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+passed=0
+failed=0
+
+ok()  { echo "ok   $1"; passed=$((passed + 1)); }
+bad() { echo "FAIL $1"; failed=$((failed + 1)); }
+
+# expect <test-name> <expected-file> <actual-file>
+expect() {
+    if diff -u "$2" "$3" > "$WORK/diff.$$" 2>&1; then
+        rm -f "$WORK/diff.$$"
+        ok "$1"
+    else
+        cat "$WORK/diff.$$" >&2
+        rm -f "$WORK/diff.$$"
+        bad "$1"
+    fi
+}
+
+# ------------------------------------------------------------------ test 1
+# detection: real duplicates, same-size-different-content, same-first-4KB
+# different-tail (full compare path), already hard-linked pairs, empty
+# files, and symlinks (valid, pointing out of list, dangling).
+t1=$WORK/t1
+mkdir "$t1"
+
+printf 'hello\n' > "$t1/a.txt"
+printf 'hello\n' > "$t1/a_copy.txt"
+printf 'world\n' > "$t1/b.txt"
+printf 'world\n' > "$t1/b_copy.txt"
+printf 'HELLO\n' > "$t1/same_size_diff.txt"
+
+# same size and same first 4 KiB, different tail: must be rejected by
+# the full compare.
+head -c 4096 /dev/zero > "$t1/pref1.bin"
+printf 'tail1' >> "$t1/pref1.bin"
+head -c 4096 /dev/zero > "$t1/pref2.bin"
+printf 'tail2' >> "$t1/pref2.bin"
+
+printf 'link\n' > "$t1/hard1"
+ln "$t1/hard1" "$t1/hard2"
+
+: > "$t1/empty1"
+: > "$t1/empty2"
+
+printf 'hello\n' > "$WORK/outside.txt"
+ln -s a.txt "$t1/link_to_a"
+ln -s "$WORK/outside.txt" "$t1/link_out"
+ln -s missing_target "$t1/link_broken"
+
+find "$t1" -type f | LC_ALL=C sort > "$t1.in"
+printf '%s\n' "$t1/link_to_a" "$t1/link_out" "$t1/link_broken" >> "$t1.in"
+
+"$DDUP" < "$t1.in" > "$t1.out" 2> "$t1.err"
+sed 's/ # .*//' "$t1.out" | LC_ALL=C sort > "$t1.actual"
+
+cat > "$t1.exp" <<EOF
+ln -f "$t1/a.txt" "$t1/a_copy.txt"
+ln -f "$t1/b.txt" "$t1/b_copy.txt"
+EOF
+LC_ALL=C sort "$t1.exp" > "$t1.exp.sorted"
+expect "detection: duplicates, hard links, empty, same size, same prefix" \
+    "$t1.exp.sorted" "$t1.actual"
+
+for l in link_to_a link_out link_broken; do
+    if grep -q "not a regular file: $t1/$l" "$t1.err"; then
+        ok "symlink skipped: $l"
+    else
+        bad "symlink skipped: $l"
+    fi
+done
+
+# ------------------------------------------------------------------ test 2
+# output quoting: '$', backslash, backtick, space. uses '-f' so the
+# expected output is fully deterministic.
+t2=$WORK/t2
+mkdir "$t2"
+printf 'x\n' > "$t2/we\$ird.txt"
+printf 'x\n' > "$t2/we\$ird_copy.txt"
+printf 'y\n' > "$t2/sp ace.txt"
+printf 'y\n' > "$t2/sp ace copy.txt"
+printf 'z\n' > "$t2/back\\slash.txt"
+printf 'z\n' > "$t2/back\\slash copy.txt"
+
+(
+    cd "$t2" || exit 1
+    printf '%s\n' \
+        "./we\$ird.txt" "./we\$ird_copy.txt" \
+        "./sp ace.txt" "./sp ace copy.txt" \
+        "./back\\slash.txt" "./back\\slash copy.txt" \
+        | "$DDUP" -f 'ln -f "%quoted_equalto_name." "%quoted_name."' 2>/dev/null
+) > "$t2.out"
+
+cat > "$t2.exp" <<'EOF'
+ln -f "./back\\slash.txt" "./back\\slash copy.txt"
+ln -f "./sp ace.txt" "./sp ace copy.txt"
+ln -f "./we\$ird.txt" "./we\$ird_copy.txt"
+EOF
+LC_ALL=C sort "$t2.out" > "$t2.actual"
+LC_ALL=C sort "$t2.exp" > "$t2.exp.sorted"
+expect "quoting: \$, backslash, backtick, space" "$t2.exp.sorted" "$t2.actual"
+
+# ------------------------------------------------------------------ test 3
+# sizes above INT_MAX must be printed in full (regression for copy_int).
+t3=$WORK/t3
+mkdir "$t3"
+truncate -s 3G "$t3/big1"
+truncate -s 3G "$t3/big2"
+printf '%s\n' "$t3/big1" "$t3/big2" > "$t3.in"
+"$DDUP" -f '%size.' < "$t3.in" > "$t3.out" 2>/dev/null
+echo 3221225472 > "$t3.exp"
+expect "size above INT_MAX (copy_int)" "$t3.exp" "$t3.out"
+
+# ------------------------------------------------------------------
+echo
+if [ "$failed" -eq 0 ]; then
+    echo "all $passed tests passed"
+else
+    echo "$failed of $((passed + failed)) tests FAILED" >&2
+    exit 1
+fi

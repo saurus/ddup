@@ -20,6 +20,9 @@ $(BUILDDIR)/%.o: %.c | $(BUILDDIR)
 $(BUILDDIR)/ddup: $(OBJS)
 	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
+check: ddup
+	sh test.sh $(BUILDDIR)/ddup
+
 clean:
 	rm -rf $(BUILDDIR)
 
