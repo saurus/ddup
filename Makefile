@@ -1,8 +1,19 @@
 CC=gcc
-CFLAGS=-std=c99 -g -Wall -W -MMD -MP $(shell pkg-config --cflags glib-2.0) $(shell pkg-config --libs libssl)
-LDLIBS=-lssl -lcrypto $(shell pkg-config --libs glib-2.0) $(shell pkg-config --libs libssl)
+CFLAGS=-std=c99 -g -Wall -W -MMD -MP $(shell pkg-config --cflags glib-2.0)
+LDLIBS=$(shell pkg-config --libs glib-2.0)
 BINDIR=/usr/local/bin/
 BUILDDIR=build
+
+# hash backend (see dduphash.h): first available package wins: xxhash > evp > glib
+ifneq ($(shell pkg-config --exists libxxhash && echo y),)
+CFLAGS += -DUSE_HASH_XXHASH $(shell pkg-config --cflags libxxhash)
+LDLIBS += $(shell pkg-config --libs libxxhash)
+else ifneq ($(shell pkg-config --exists libssl && echo y),)
+CFLAGS += -DUSE_HASH_EVP $(shell pkg-config --cflags libssl)
+LDLIBS += $(shell pkg-config --libs libssl)
+else
+CFLAGS += -DUSE_HASH_GLIB
+endif
 
 SRCS=main.c format.c
 OBJS=$(addprefix $(BUILDDIR)/,$(SRCS:.c=.o))

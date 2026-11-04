@@ -6,7 +6,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
-#include <openssl/md5.h>
+#include "dduphash.h"
 #include <unistd.h>
 #include <glib.h>
 
@@ -20,10 +20,10 @@
 // the maximun path length, tweak if needed.
 #define FILENAME_LENGTH 1024
 
-// the buffer size for md5 sum calculation: while most hard drives can
+// the buffer size for the hash of the first bytes: while most hard drives can
 // read blocks of 512 bytes, most file systems have blocks of (at least)
 // 4096 bytes 
-#define MD5SUM_BUFFER_SIZE 4096
+#define HASH_BUFFER_SIZE 4096
 
 // size of buffer for full compare. the bigger, the better.
 #define COMPARE_BUFFER_SIZE (1024*1024)
@@ -33,20 +33,20 @@ struct filedata;
 struct filedata {
 	long long inode;		// inode number
 	long long size;			// file size
-	char *md5start;			// md5sum of first 4 Kbytes
+	char *hashstart;			// hex sha256 of first 4 KiB
 	char *name;			// file name
 	struct filedata *equalto;	// this files is equal to referenced file
 };
 
 // this structure contains all the files with the same size in the array,
-// and a hash table indexed by md5sum of first 4 kbytes.
+// and a hash table indexed by hash of first 4 KiB.
 struct group_same_size {
 	GArray *arr;
 	GHashTable *ht;
 };
 
 // default formatting output
-static char *output_format = "ln -f \"%quoted_equalto_name.\" \"%quoted_name.\" # %inode.\t%size.\t%md5start.\n";
+static char *output_format = "ln -f \"%quoted_equalto_name.\" \"%quoted_name.\" # %inode.\t%size.\t%hashstart.\n";
 
 // how many records we got.
 static unsigned long count;
@@ -135,38 +135,24 @@ static int cmp_files(char *fn1, char *fn2)
 	return equal;
 }
 
-// calculate md5 sum of first bytes of file
-static void calc_md5(struct filedata *fd)
+// calculate the hash of the first bytes of the file
+static void calc_hash(struct filedata *fd)
 {
-        int n;
-        MD5_CTX c;
-        char buf[MD5SUM_BUFFER_SIZE];
-        ssize_t bytes;
-        unsigned char out[MD5_DIGEST_LENGTH];
-        char md5[17];
-	
-	int f = open(fd->name, O_RDONLY);
+	char buf[HASH_BUFFER_SIZE];
+	char hex[256];		// any digest we support, as hex + NUL
+	ssize_t bytes;
+
+	int f = open(fd->name, O_RDONLY | O_NOATIME);
 	if (f < 0) {
-		perror("calc_md5(): something wrong opening file: ");
+		perror("calc_hash(): something wrong opening file: ");
 		fprintf(stderr, "file: %s.\n", fd->name);
-		close(f);
 		return;
 	}
-	
-        MD5_Init(&c);
-        bytes = read(f, buf, MD5SUM_BUFFER_SIZE);
-        close(f);
-        if (bytes > 0)
-                MD5_Update(&c, buf, bytes);
-	
-        MD5_Final(out, &c);
-	
-        for(n = 0; n < MD5_DIGEST_LENGTH; n++)
-                sprintf(&md5[2*n], "%02x", out[n]);
-        md5[2*MD5_DIGEST_LENGTH] = '\0';
-        fd->md5start = strdup(md5);
-	
-        return;
+
+	bytes = read(f, buf, HASH_BUFFER_SIZE);
+	close(f);
+	if (bytes > 0 && dduphash_hex(buf, (size_t)bytes, hex, sizeof(hex)) >= 0)
+		fd->hashstart = strdup(hex);
 }
 
 //			printf("ln -f \"%s\" \"%s\" # %lld\t%lld\t%s\n", 
@@ -223,8 +209,8 @@ static int fdResolver(const char *name, char *output, size_t size, void *resolve
 	if (strcmp(n, "size") == 0)
 		return copy_int(output, size, fd->size);
 	
-	if (strcmp(n, "md5start") == 0)
-		return copy_string(output, size, fd->md5start, doQuote); 
+	if (strcmp(n, "hashstart") == 0)
+		return copy_string(output, size, fd->hashstart, doQuote); 
 
 	fprintf(stderr, "ERROR: requested to resolve unknown name: \"%s\" (reduced to \"%s\")\n", name, n);
 
@@ -232,7 +218,7 @@ static int fdResolver(const char *name, char *output, size_t size, void *resolve
 }
 
 // callback called for every element in the hash table indexed by
-// md5sum hash: if there is more than one file, checks if is really
+// hash: if there is more than one file, checks if is really
 // the same file. 
 static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED gpointer user_data)
 {
@@ -279,8 +265,8 @@ static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED 
 }
 
 // callback called for every element in the hash table indexed by file size.
-// if there is more than one element, calculates the (partial) md5sum and
-// fills the hash table indexed by md5. 
+// if there is more than one element, calculates the (partial) hash and
+// fills the hash table indexed by hash. 
 unsigned long int count_dumps, last_count_dumps;
 static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED gpointer user_data)
 {
@@ -294,14 +280,14 @@ static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED
 	for (unsigned int i = 0; i < g->arr->len; i++)
 	{
 		struct filedata *fd = &g_array_index(g->arr, struct filedata, i);
-		calc_md5(fd);
+		calc_hash(fd);
 		
-		if (fd->md5start != NULL) {
-			GArray *arr = g_hash_table_lookup(g->ht, fd->md5start);
+		if (fd->hashstart != NULL) {
+			GArray *arr = g_hash_table_lookup(g->ht, fd->hashstart);
 			if (!arr)
 			{
 				arr = g_array_new(FALSE, FALSE, sizeof(struct filedata *));
-				g_hash_table_insert(g->ht, fd->md5start, arr);
+				g_hash_table_insert(g->ht, fd->hashstart, arr);
 			}
 			g_array_append_val(arr, fd);
 		}
@@ -331,9 +317,9 @@ static char *bname(char *name) {
 // how this works:
 // - read file names from standard input
 // - group files by size, skipping files with the same inode
-// - when more than one file with the same size was found calculate the md5
-//   of the first bytes, and create a hash table indexed by md5.
-// - when more than one file with the same md5 if found, do a full compare
+// - when more than one file with the same size was found calculate the
+//   hash of the first bytes, and create a hash table indexed by hash.
+// - when more than one file with the same hash if found, do a full compare
 //   to check if are really the same file.
 int main(int argc, char **argv)
 {
@@ -406,7 +392,7 @@ int main(int argc, char **argv)
 		
 		fd.inode = (long long)st.st_ino;
 		fd.size = (long long)st.st_size;
-		fd.md5start = NULL;
+		fd.hashstart = NULL;
 		fd.name = strdup(name);
 		fd.equalto = NULL;
 		char *basename = "";
@@ -430,7 +416,7 @@ int main(int argc, char **argv)
 		
 	}
 	unsigned int ss = g_hash_table_size(htSize);
-	fprintf(stderr, "DEBUG: done reading %lu files (hash table size %u), do dump...\n", count, ss);
+	fprintf(stderr, "DEBUG: hash: %s, done reading %lu files (hash table size %u), do dump...\n", dduphash_name(), count, ss);
 	// dump
 	count = ss;
     

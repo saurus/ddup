@@ -22,8 +22,8 @@ the algorithm is:
 
 - read file names from standard input
 - group files by size, skipping empty files, symlinks, and files with the same inode.
-- when more than one file with the same size was found calculate the md5 of the first bytes, and create a hash table indexed by md5.
-- when more than one file with the same md5 if found, do a full compare to check if are really the same file.
+- when more than one file with the same size was found calculate the content hash of the first bytes, and create a hash table indexed by hash. the hash backend is chosen at build time, preferring in order: xxhash (libxxhash), OpenSSL EVP (SHA-256), GLib GChecksum (SHA-256).
+- when more than one file with the same hash if found, do a full compare to check if are really the same file.
 - for every file marked as a duplicate of another, write a "ln -f" command to standard output.
 
 Other tools

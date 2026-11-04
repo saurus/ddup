@@ -133,6 +133,32 @@ printf '%s\n' "$t3/big1" "$t3/big2" > "$t3.in"
 echo 3221225472 > "$t3.exp"
 expect "size above INT_MAX (copy_int)" "$t3.exp" "$t3.out"
 
+# ------------------------------------------------------------------ test 4
+# pin the hash per backend: known values, computed independently
+# (sha256sum for sha256, XXH3_64bits for xxh3-64). the backend name comes
+# from the DEBUG line on stderr.
+t4=$WORK/t4
+mkdir "$t4"
+printf 'hello\n' > "$t4/x1"
+printf 'hello\n' > "$t4/x2"
+printf '%s\n' "$t4/x1" "$t4/x2" > "$t4.in"
+"$DDUP" -f '%hashstart.' < "$t4.in" > "$t4.out" 2> "$t4.err"
+
+backend=$(sed -n 's/^DEBUG: hash: \([a-z0-9-]*\).*/\1/p' "$t4.err" | head -n 1)
+case "$backend" in
+    xxh3-64)
+        echo 99fc819aaba2462a > "$t4.exp"
+        ;;
+    sha256)
+        echo 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03 > "$t4.exp"
+        ;;
+    *)
+        bad "hash: unknown backend '$backend'"
+        echo "" > "$t4.exp"
+        ;;
+esac
+expect "hash: $backend of first bytes" "$t4.exp" "$t4.out"
+
 # ------------------------------------------------------------------
 echo
 if [ "$failed" -eq 0 ]; then
