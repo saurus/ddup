@@ -21,7 +21,7 @@ How this works
 the algorithm is:
 
 - read file names from standard input
-- group files by size, skipping empty files and files with the same inode.
+- group files by size, skipping empty files, symlinks, and files with the same inode.
 - when more than one file with the same size was found calculate the md5 of the first bytes, and create a hash table indexed by md5.
 - when more than one file with the same md5 if found, do a full compare to check if are really the same file.
 - for every file marked as a duplicate of another, write a "ln -f" command to standard output.

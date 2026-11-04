@@ -383,7 +383,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		name[len-1] = '\0';
-		if (stat(name, &st) < 0)
+		if (lstat(name, &st) < 0)
 		{
 			perror("cannot stat file");
 			fprintf(stderr, "file: %s\n", name);
