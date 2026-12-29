@@ -230,6 +230,14 @@ same
 EOF
 expect "typed keys: large size and -n name" "$t7.exp" "$t7.actual"
 
+# ------------------------------------------------------------------ test 8
+# Elapsed time must be logged, and final ETA must be zero.
+if grep -Eq 'elapsed [0-9]+\.[0-9] s eta ~ 0.0 s' "$t5.err"; then
+    ok "ETA: elapsed and final estimate"
+else
+    bad "ETA: final estimate"
+fi
+
 # ------------------------------------------------------------------
 echo
 if [ "$failed" -eq 0 ]; then

@@ -56,6 +56,20 @@ struct counters {
     unsigned int candidates;  // files in multi-file hash buckets
 };
 
+enum eta_bucket {
+    ETA_SMALL,
+    ETA_MEDIUM,
+    ETA_BIG,
+    ETA_BUCKET_COUNT
+};
+
+struct eta_state {
+    gint64 started;
+    guint64 work_done[ETA_BUCKET_COUNT];
+    gint64 time_done[ETA_BUCKET_COUNT];
+    guint64 work_left[ETA_BUCKET_COUNT];
+};
+
 // default formatting output
 static char *output_format = "ln -f \"%quoted_equalto_name.\" \"%quoted_name.\" # %inode.\t%size.\t%hashstart.\n";
 
@@ -366,6 +380,55 @@ static gint compare_size_keys(gconstpointer a, gconstpointer b)
 	return g_strcmp0(ka->name, kb->name);
 }
 
+static enum eta_bucket eta_bucket_for_size(long long size)
+{
+	if (size < HASH_BUFFER_SIZE)
+		return ETA_SMALL;
+	if (size < 1024 * 1024)
+		return ETA_MEDIUM;
+	return ETA_BIG;
+}
+
+/* Rough work proxy: one unit per file plus one per 4 KiB. */
+static guint64 eta_work_for_group(const struct group_same_size *g)
+{
+	guint64 files = g->arr->len;
+	guint64 bytes = files * (guint64)g->key.size;
+
+	return files + bytes / HASH_BUFFER_SIZE;
+}
+
+static void eta_print(const struct eta_state *eta)
+{
+	guint64 total_work = 0;
+	gint64 total_time = 0;
+	double global_rate = 0;
+	double seconds = 0;
+	double elapsed = (g_get_monotonic_time() - eta->started) / 1000000.0;
+
+	for (int i = 0; i < ETA_BUCKET_COUNT; i++) {
+		total_work += eta->work_done[i];
+		total_time += eta->time_done[i];
+	}
+	if (total_time > 0)
+		global_rate = total_work / ((double)total_time / 1000000.0);
+
+	for (int i = 0; i < ETA_BUCKET_COUNT; i++) {
+		double rate = global_rate;
+
+		if (eta->work_left[i] == 0)
+			continue;
+		if (eta->time_done[i] > 0)
+			rate = eta->work_done[i] / ((double)eta->time_done[i] / 1000000.0);
+		if (rate <= 0) {
+			fprintf(stderr, "\t elapsed %.1f s eta: collecting...\n", elapsed);
+			return;
+		}
+		seconds += eta->work_left[i] / rate;
+	}
+	fprintf(stderr, "\t elapsed %.1f s eta ~ %.1f s\n", elapsed, seconds);
+}
+
 // how this works:
 // - read file names from standard input
 // - group files by size and optionally basename, skipping files with the same inode
@@ -381,12 +444,14 @@ int main(int argc, char **argv)
 	GHashTable *htSize = g_hash_table_new(size_key_hash, size_key_equal);
 	struct filedata fd;
 	int dogroupbyname = 0;
+	struct eta_state eta = { 0 };
 	(void)argc;
+	eta.started = g_get_monotonic_time();
 
 	for (char **a = (argv+1); *a != NULL; a++) {
 		if (strcmp(*a, "-h") == 0) {
 			printf ("usage:\n    ddup [-f formatstring] [-testformat] [-t] [-n]\n");
-			printf ("            -t: output stats\n");
+			printf ("            -t: output stats and ETA\n");
 			printf ("            -n: check only for files with same name\n");
 			return 0;
 		}
@@ -485,8 +550,11 @@ int main(int argc, char **argv)
         for (unsigned int i = 0; i < l->len; i++) {
             gpointer val = g_hash_table_lookup(htSize, g_ptr_array_index(l, i));
             struct group_same_size *g = (struct group_same_size *)val;
-            if (g->arr->len >= 2)
+            if (g->arr->len >= 2) {
                 work_groups++;
+                eta.work_left[eta_bucket_for_size(g->key.size)] +=
+                    eta_work_for_group(g);
+            }
         }
     }
 
@@ -505,9 +573,22 @@ int main(int argc, char **argv)
             fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", done_groups, work_groups, key->size, g->arr->len, key->name != NULL ? key->name : "");
         }
 
-        dump_array(key, val, &totals);
+        gint64 start = 0;
         if (dostatus)
-            fprintf(stderr, "\t totals: duplicates %5u candidates %5u\n", totals.duplicates, totals.candidates);
+            start = g_get_monotonic_time();
+        dump_array(key, val, &totals);
+        if (dostatus) {
+            enum eta_bucket bucket = eta_bucket_for_size(g->key.size);
+            guint64 work = eta_work_for_group(g);
+            gint64 elapsed = g_get_monotonic_time() - start;
+
+            eta.work_done[bucket] += work;
+            eta.time_done[bucket] += elapsed;
+            eta.work_left[bucket] -= work;
+
+            fprintf(stderr, "\t totals: duplicates %5u candidates %5u", totals.duplicates, totals.candidates);
+            eta_print(&eta);
+        }
     }
 	
 	return 0;
