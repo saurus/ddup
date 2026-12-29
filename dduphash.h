@@ -57,11 +57,23 @@ static int dduphash_hex(const void *data, size_t len, char *out, size_t outsize)
 {
     unsigned char md[EVP_MAX_MD_SIZE];
     unsigned int mdlen = 0;
+    EVP_MD_CTX *ctx;
+    int ok;
 
     if (outsize < 2 * EVP_MAX_MD_SIZE + 1)
         return -1;
-    if (EVP_Digest(data, len, md, &mdlen, EVP_sha256()) != 1)
+
+    /* Avoid the one-shot EVP_Digest() signature change between OpenSSL 3 and 4. */
+    ctx = EVP_MD_CTX_new();
+    if (ctx == NULL)
         return -1;
+    ok = EVP_DigestInit(ctx, EVP_sha256()) == 1 &&
+         EVP_DigestUpdate(ctx, data, len) == 1 &&
+         EVP_DigestFinal_ex(ctx, md, &mdlen) == 1;
+    EVP_MD_CTX_free(ctx);
+    if (!ok)
+        return -1;
+
     for (unsigned int i = 0; i < mdlen; i++)
         sprintf(out + 2 * i, "%02x", md[i]);
     out[2 * mdlen] = '\0';

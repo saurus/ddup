@@ -10,7 +10,7 @@ CFLAGS += -DUSE_HASH_XXHASH $(shell pkg-config --cflags libxxhash)
 LDLIBS += $(shell pkg-config --libs libxxhash)
 else ifneq ($(shell pkg-config --exists libssl && echo y),)
 CFLAGS += -DUSE_HASH_EVP $(shell pkg-config --cflags libssl)
-LDLIBS += $(shell pkg-config --libs libssl)
+LDLIBS += $(shell pkg-config --libs libssl) -lcrypto
 else
 CFLAGS += -DUSE_HASH_GLIB
 endif
