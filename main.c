@@ -184,9 +184,9 @@ static int copy_int(char *output, size_t size, long long value)
 {
 	int len = snprintf(output, size, "%lld", value);
 
-	if (len >= size)
+	if (len < 0 || (size_t)len >= size)
 		return -1;
-	return len; 
+	return len;
 }
 
 static int fdResolver(const char *name, char *output, size_t size, void *resolverData)
@@ -300,13 +300,13 @@ static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, gpointer user
 	
     if (dostatus) {
         guint s = g_hash_table_size(g->ht);
-        fprintf(stderr, "diff starts % 5u", s);
+        fprintf(stderr, "diff starts %5u", s);
     }
 
     struct counters cnts = { .count = 0, .total = 0 };
 	g_hash_table_foreach(g->ht, do_hashes, &cnts);
     if (dostatus)
-        fprintf(stderr, "\t equals % 5d/% 5u", cnts.count, cnts.total);
+        fprintf(stderr, "\t equals %5d/%5u", cnts.count, cnts.total);
 
     ptotals->count += cnts.count;
     ptotals->total += cnts.total;
@@ -344,6 +344,7 @@ int main(int argc, char **argv)
 	GHashTable *htSize = g_hash_table_new(g_str_hash, g_str_equal);
 	struct filedata fd;
 	int dogroupbyname = 0;
+	(void)argc;
 
 	for (char **a = (argv+1); *a != NULL; a++) {
 		if (strcmp(*a, "-h") == 0) {
@@ -449,12 +450,12 @@ int main(int argc, char **argv)
 
         long long int size = atoll(p);
         char *name = p + 13;
-        if (dostatus) 
-            fprintf(stderr, "% 8u/%u size % 8lld (% 5u): %s\t", i + 1, ss, size, g->arr->len, name);
+        if (dostatus)
+            fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", i + 1, ss, size, g->arr->len, name);
 
         dump_array(p, val, &totals);
         if (dostatus)
-            fprintf(stderr, "\t totals % 5d/% 5u\n", totals.count, totals.total);
+            fprintf(stderr, "\t totals %5d/%5u\n", totals.count, totals.total);
     }
 	
 	return 0;

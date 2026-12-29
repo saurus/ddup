@@ -93,6 +93,7 @@ int vsnformat(char *output, size_t size, const char *format, formatResolver reso
 int testResolver(const char *name, char *output, size_t size, void *dummy)
 {
 	size_t len = strlen(name);
+	(void)dummy;
 
 	if (len + 2 >= size)
 		return -1;
