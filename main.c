@@ -45,6 +45,11 @@ struct group_same_size {
 	GHashTable *ht;
 };
 
+struct counters {
+    int count;
+    int total;
+};
+
 // default formatting output
 static char *output_format = "ln -f \"%quoted_equalto_name.\" \"%quoted_name.\" # %inode.\t%size.\t%hashstart.\n";
 
@@ -220,13 +225,15 @@ static int fdResolver(const char *name, char *output, size_t size, void *resolve
 // callback called for every element in the hash table indexed by
 // hash: if there is more than one file, checks if is really
 // the same file. 
-static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED gpointer user_data)
+static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, gpointer user_data)
 {
 	GArray *arr = (GArray *)value;
+    struct counters *pcnts = user_data;
 	
 	if (arr->len < 2)
 		return; // nothing to see here, move along...
 	
+    pcnts->total += arr->len;
 	for (unsigned int i = 0; i < arr->len; i++)
 	{
 		struct filedata *fd1 = g_array_index(arr, struct filedata *, i);
@@ -238,6 +245,7 @@ static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED 
 			{
 				// equals
 				fd2->equalto = fd1;
+                pcnts->count++;
 				break;
 			}
 		}
@@ -256,10 +264,6 @@ static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED 
 				printf("output too long...\n");
 			else
 				fputs(output, stdout);
-//			printf("ln -f \"%s\" \"%s\" # %lld\t%lld\t%s\n", 
-//			       quote_filename(fd->equalto->name, outbuf, 2*FILENAME_LENGTH+2), 
-//			       quote_filename(fd->name, outbuf, 2*FILENAME_LENGTH+2), 
-//			       fd->inode, fd->size, fd->md5start);
 		}
 	}
 }
@@ -268,8 +272,9 @@ static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED 
 // if there is more than one element, calculates the (partial) hash and
 // fills the hash table indexed by hash. 
 unsigned long int count_dumps, last_count_dumps;
-static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED gpointer user_data)
+static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, gpointer user_data)
 {
+    struct counters *ptotals = user_data;
 	struct group_same_size *g = (struct group_same_size *)value;
 	
 	count_dumps++;
@@ -293,14 +298,18 @@ static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNUSED
 		}
 	}
 	
-	g_hash_table_foreach(g->ht, do_hashes, NULL);
-	
-	if (dostatus) {
-	    if (count_dumps - last_count_dumps >= count / 1000) {
-		last_count_dumps = count_dumps;
-		fprintf(stderr, " %7lu", count_dumps);
-	    }
-	}
+    if (dostatus) {
+        guint s = g_hash_table_size(g->ht);
+        fprintf(stderr, "diff starts % 5u", s);
+    }
+
+    struct counters cnts = { .count = 0, .total = 0 };
+	g_hash_table_foreach(g->ht, do_hashes, &cnts);
+    if (dostatus)
+        fprintf(stderr, "\t equals % 5d/% 5u", cnts.count, cnts.total);
+
+    ptotals->count += cnts.count;
+    ptotals->total += cnts.total;
 }
 
 static char *bname(char *name) {
@@ -312,6 +321,12 @@ static char *bname(char *name) {
 	    res = name;
 	    
 	return res;
+}
+
+static gint compare_int_str(gconstpointer  a, gconstpointer  b) {
+    char *ap = *(char **)a;
+    char *bp = *(char **)b;
+    return strcmp(ap, bp);
 }
 
 // how this works:
@@ -420,10 +435,27 @@ int main(int argc, char **argv)
 	// dump
 	count = ss;
     
-	g_hash_table_foreach(htSize, dump_array, NULL);
-	
-	if (dostatus)
-	    fprintf(stderr, "\n");
+    GPtrArray *l = g_hash_table_get_keys_as_ptr_array(htSize);
+    g_ptr_array_sort(l, &compare_int_str);
+
+    struct counters totals = { .count = 0, .total = 0 };
+    for (unsigned int i = 0; i < l->len; i++) {
+        gpointer p = g_ptr_array_index(l, i);
+        gpointer val = g_hash_table_lookup(htSize, p);
+	    struct group_same_size *g = (struct group_same_size *)val;
+
+        if (g->arr->len < 2)
+            continue; // nothing to see here
+
+        long long int size = atoll(p);
+        char *name = p + 13;
+        if (dostatus) 
+            fprintf(stderr, "% 8u/%u size % 8lld (% 5u): %s\t", i + 1, ss, size, g->arr->len, name);
+
+        dump_array(p, val, &totals);
+        if (dostatus)
+            fprintf(stderr, "\t totals % 5d/% 5u\n", totals.count, totals.total);
+    }
 	
 	return 0;
 }

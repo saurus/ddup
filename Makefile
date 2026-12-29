@@ -1,5 +1,5 @@
 CC=gcc
-CFLAGS=-std=c99 -g -Wall -W -MMD -MP $(shell pkg-config --cflags glib-2.0)
+CFLAGS=-O2 -std=c99 -g -Wall -W -MMD -MP $(shell pkg-config --cflags glib-2.0)
 LDLIBS=$(shell pkg-config --libs glib-2.0)
 BINDIR=/usr/local/bin/
 BUILDDIR=build
