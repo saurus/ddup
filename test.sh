@@ -159,6 +159,29 @@ case "$backend" in
 esac
 expect "hash: $backend of first bytes" "$t4.exp" "$t4.out"
 
+# ------------------------------------------------------------------ test 5
+# -t progress must count only groups that will actually be processed.
+# Singleton groups must not affect either the denominator or the sequence.
+t5=$WORK/t5
+mkdir "$t5"
+printf 'a' > "$t5/a1"
+printf 'a' > "$t5/a2"
+printf 'bb' > "$t5/singleton2"
+printf 'ccc' > "$t5/b1"
+printf 'ccc' > "$t5/b2"
+printf 'dddd' > "$t5/singleton4"
+printf '%s\n' \
+    "$t5/a1" "$t5/a2" "$t5/singleton2" \
+    "$t5/b1" "$t5/b2" "$t5/singleton4" > "$t5.in"
+"$DDUP" -t -f '%equalto_name.' < "$t5.in" > "$t5.out" 2> "$t5.err"
+sed -n 's/^ *\([0-9][0-9]*\/[0-9][0-9]*\) size .*/\1/p' \
+    "$t5.err" > "$t5.progress"
+cat > "$t5.exp" <<'EOF'
+1/2
+2/2
+EOF
+expect "progress: eligible size groups" "$t5.exp" "$t5.progress"
+
 # ------------------------------------------------------------------
 echo
 if [ "$failed" -eq 0 ]; then

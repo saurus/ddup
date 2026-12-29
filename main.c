@@ -439,6 +439,17 @@ int main(int argc, char **argv)
     GPtrArray *l = g_hash_table_get_keys_as_ptr_array(htSize);
     g_ptr_array_sort(l, &compare_int_str);
 
+    unsigned int work_groups = 0;
+    if (dostatus) {
+        for (unsigned int i = 0; i < l->len; i++) {
+            gpointer val = g_hash_table_lookup(htSize, g_ptr_array_index(l, i));
+            struct group_same_size *g = (struct group_same_size *)val;
+            if (g->arr->len >= 2)
+                work_groups++;
+        }
+    }
+
+    unsigned int done_groups = 0;
     struct counters totals = { .count = 0, .total = 0 };
     for (unsigned int i = 0; i < l->len; i++) {
         gpointer p = g_ptr_array_index(l, i);
@@ -450,8 +461,10 @@ int main(int argc, char **argv)
 
         long long int size = atoll(p);
         char *name = p + 13;
-        if (dostatus)
-            fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", i + 1, ss, size, g->arr->len, name);
+        if (dostatus) {
+            done_groups++;
+            fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", done_groups, work_groups, size, g->arr->len, name);
+        }
 
         dump_array(p, val, &totals);
         if (dostatus)
