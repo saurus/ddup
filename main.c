@@ -437,7 +437,8 @@ int main(int argc, char **argv)
 	count = ss;
     
     GPtrArray *l = g_hash_table_get_keys_as_ptr_array(htSize);
-    g_ptr_array_sort(l, &compare_int_str);
+    if (dostatus)
+        g_ptr_array_sort(l, &compare_int_str);
 
     unsigned int work_groups = 0;
     if (dostatus) {
