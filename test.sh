@@ -182,6 +182,15 @@ cat > "$t5.exp" <<'EOF'
 EOF
 expect "progress: eligible size groups" "$t5.exp" "$t5.progress"
 
+# The cumulative counters are independent values, not equal-pair counts.
+sed -n 's/.*totals: duplicates *\([0-9][0-9]*\) candidates *\([0-9][0-9]*\).*/\1,\2/p' \
+    "$t5.err" > "$t5.counters"
+cat > "$t5.counters.exp" <<'EOF'
+1,2
+2,4
+EOF
+expect "counters: duplicates and candidates" "$t5.counters.exp" "$t5.counters"
+
 # ------------------------------------------------------------------
 echo
 if [ "$failed" -eq 0 ]; then

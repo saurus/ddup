@@ -46,8 +46,8 @@ struct group_same_size {
 };
 
 struct counters {
-    int count;
-    int total;
+    unsigned int duplicates;  // files marked with equalto
+    unsigned int candidates;  // files in multi-file hash buckets
 };
 
 // default formatting output
@@ -233,7 +233,7 @@ static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, gpointer user_
 	if (arr->len < 2)
 		return; // nothing to see here, move along...
 	
-    pcnts->total += arr->len;
+    pcnts->candidates += arr->len;
 	for (unsigned int i = 0; i < arr->len; i++)
 	{
 		struct filedata *fd1 = g_array_index(arr, struct filedata *, i);
@@ -245,7 +245,7 @@ static void do_hashes(G_GNUC_UNUSED gpointer key, gpointer value, gpointer user_
 			{
 				// equals
 				fd2->equalto = fd1;
-                pcnts->count++;
+                pcnts->duplicates++;
 				break;
 			}
 		}
@@ -303,13 +303,13 @@ static void dump_array(G_GNUC_UNUSED gpointer key, gpointer value, gpointer user
         fprintf(stderr, "diff starts %5u", s);
     }
 
-    struct counters cnts = { .count = 0, .total = 0 };
+    struct counters cnts = { .duplicates = 0, .candidates = 0 };
 	g_hash_table_foreach(g->ht, do_hashes, &cnts);
     if (dostatus)
-        fprintf(stderr, "\t equals %5d/%5u", cnts.count, cnts.total);
+        fprintf(stderr, "\t duplicates %5u candidates %5u", cnts.duplicates, cnts.candidates);
 
-    ptotals->count += cnts.count;
-    ptotals->total += cnts.total;
+    ptotals->duplicates += cnts.duplicates;
+    ptotals->candidates += cnts.candidates;
 }
 
 static char *bname(char *name) {
@@ -450,7 +450,7 @@ int main(int argc, char **argv)
     }
 
     unsigned int done_groups = 0;
-    struct counters totals = { .count = 0, .total = 0 };
+    struct counters totals = { .duplicates = 0, .candidates = 0 };
     for (unsigned int i = 0; i < l->len; i++) {
         gpointer p = g_ptr_array_index(l, i);
         gpointer val = g_hash_table_lookup(htSize, p);
@@ -468,7 +468,7 @@ int main(int argc, char **argv)
 
         dump_array(p, val, &totals);
         if (dostatus)
-            fprintf(stderr, "\t totals %5d/%5u\n", totals.count, totals.total);
+            fprintf(stderr, "\t totals: duplicates %5u candidates %5u\n", totals.duplicates, totals.candidates);
     }
 	
 	return 0;
