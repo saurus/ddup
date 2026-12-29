@@ -191,6 +191,45 @@ cat > "$t5.counters.exp" <<'EOF'
 EOF
 expect "counters: duplicates and candidates" "$t5.counters.exp" "$t5.counters"
 
+# ------------------------------------------------------------------ test 6
+# -n groups by size and basename: equal content with different basenames
+# must not be paired, while equal basenames in different directories must.
+t6=$WORK/t6
+mkdir -p "$t6/a" "$t6/b"
+printf 'same\n' > "$t6/a/same.txt"
+printf 'same\n' > "$t6/b/same.txt"
+printf 'same\n' > "$t6/a/other.txt"
+printf '%s\n' \
+    "$t6/a/same.txt" "$t6/b/same.txt" "$t6/a/other.txt" > "$t6.in"
+"$DDUP" -n -f '%equalto_name.|%name.' < "$t6.in" > "$t6.out" 2>/dev/null
+cat > "$t6.exp" <<EOF
+$t6/a/same.txt|$t6/b/same.txt
+EOF
+LC_ALL=C sort "$t6.out" > "$t6.actual"
+LC_ALL=C sort "$t6.exp" > "$t6.exp.sorted"
+expect "name grouping: -n" "$t6.exp.sorted" "$t6.actual"
+
+# ------------------------------------------------------------------ test 7
+# Typed keys must handle sizes wider than the old 12-character field.
+# Different first bytes keep the full-file comparison out of this test.
+t7=$WORK/t7
+mkdir -p "$t7/a" "$t7/b"
+printf 'a' > "$t7/a/same"
+printf 'b' > "$t7/b/same"
+truncate -s 10000000000000 "$t7/a/same"
+truncate -s 10000000000000 "$t7/b/same"
+printf '%s\n' "$t7/a/same" "$t7/b/same" > "$t7.in"
+"$DDUP" -n -t -f '%size.' < "$t7.in" > "$t7.out" 2> "$t7.err"
+{
+    awk '$2 == "size" { print $3; exit }' "$t7.err"
+    sed -n 's/^.*): \([^[:space:]]*\).*/\1/p' "$t7.err"
+} > "$t7.actual"
+cat > "$t7.exp" <<'EOF'
+10000000000000
+same
+EOF
+expect "typed keys: large size and -n name" "$t7.exp" "$t7.actual"
+
 # ------------------------------------------------------------------
 echo
 if [ "$failed" -eq 0 ]; then

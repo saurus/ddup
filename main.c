@@ -38,9 +38,15 @@ struct filedata {
 	struct filedata *equalto;	// this files is equal to referenced file
 };
 
-// this structure contains all the files with the same size in the array,
-// and a hash table indexed by hash of first 4 KiB.
+// Key for grouping files by size and optionally basename.
+struct size_key {
+	long long size;
+	const char *name;	/* NULL means size-only grouping */
+};
+
+// Files grouped by the key, plus a hash table indexed by hash of first 4 KiB.
 struct group_same_size {
+	struct size_key key;
 	GArray *arr;
 	GHashTable *ht;
 };
@@ -323,15 +329,46 @@ static char *bname(char *name) {
 	return res;
 }
 
-static gint compare_int_str(gconstpointer  a, gconstpointer  b) {
-    char *ap = *(char **)a;
-    char *bp = *(char **)b;
-    return strcmp(ap, bp);
+static guint size_key_hash(gconstpointer p)
+{
+	const struct size_key *k = p;
+	unsigned long long value = (unsigned long long)k->size;
+	guint h = 5381;
+
+	do {
+		h = h * 33 + (guint)(value & 0xff);
+		value >>= 8;
+	} while (value != 0);
+
+	if (k->name != NULL)
+		h ^= g_str_hash(k->name);
+	return h;
+}
+
+static gboolean size_key_equal(gconstpointer a, gconstpointer b)
+{
+	const struct size_key *ka = a;
+	const struct size_key *kb = b;
+
+	return ka->size == kb->size &&
+	       g_strcmp0(ka->name, kb->name) == 0;
+}
+
+static gint compare_size_keys(gconstpointer a, gconstpointer b)
+{
+	const struct size_key *ka = *(const struct size_key **)a;
+	const struct size_key *kb = *(const struct size_key **)b;
+
+	if (ka->size < kb->size)
+		return -1;
+	if (ka->size > kb->size)
+		return 1;
+	return g_strcmp0(ka->name, kb->name);
 }
 
 // how this works:
 // - read file names from standard input
-// - group files by size, skipping files with the same inode
+// - group files by size and optionally basename, skipping files with the same inode
 // - when more than one file with the same size was found calculate the
 //   hash of the first bytes, and create a hash table indexed by hash.
 // - when more than one file with the same hash if found, do a full compare
@@ -341,7 +378,7 @@ int main(int argc, char **argv)
 	char name[FILENAME_LENGTH];
 	struct stat st;
 	GHashTable *htInodes = g_hash_table_new(NULL, NULL);
-	GHashTable *htSize = g_hash_table_new(g_str_hash, g_str_equal);
+	GHashTable *htSize = g_hash_table_new(size_key_hash, size_key_equal);
 	struct filedata fd;
 	int dogroupbyname = 0;
 	(void)argc;
@@ -411,21 +448,24 @@ int main(int argc, char **argv)
 		fd.hashstart = NULL;
 		fd.name = strdup(name);
 		fd.equalto = NULL;
-		char *basename = "";
-		char *key;
+		const char *basename = NULL;
 		
 		if (dogroupbyname)
 		    basename = bname(name);
-		key = malloc(strlen(basename) + 16);
-		sprintf(key, "%12lld %s", fd.size, basename);
+		struct size_key lookup = {
+			.size = fd.size,
+			.name = basename
+		};
 		
-		struct group_same_size *g = g_hash_table_lookup(htSize, (gpointer)key);
+		struct group_same_size *g = g_hash_table_lookup(htSize, &lookup);
 		if (!g)
 		{
-			g = malloc(sizeof(struct group_same_size));
+			g = g_new0(struct group_same_size, 1);
+			g->key.size = fd.size;
+			g->key.name = basename != NULL ? g_strdup(basename) : NULL;
 			g->arr = g_array_new(FALSE, FALSE, sizeof(struct filedata));
 			g->ht = NULL;
-			g_hash_table_insert(htSize, (gpointer)key, g);
+			g_hash_table_insert(htSize, &g->key, g);
 		}
 		g_array_append_val(g->arr, fd);
 		count++;
@@ -438,7 +478,7 @@ int main(int argc, char **argv)
     
     GPtrArray *l = g_hash_table_get_keys_as_ptr_array(htSize);
     if (dostatus)
-        g_ptr_array_sort(l, &compare_int_str);
+        g_ptr_array_sort(l, &compare_size_keys);
 
     unsigned int work_groups = 0;
     if (dostatus) {
@@ -453,21 +493,19 @@ int main(int argc, char **argv)
     unsigned int done_groups = 0;
     struct counters totals = { .duplicates = 0, .candidates = 0 };
     for (unsigned int i = 0; i < l->len; i++) {
-        gpointer p = g_ptr_array_index(l, i);
-        gpointer val = g_hash_table_lookup(htSize, p);
+        struct size_key *key = g_ptr_array_index(l, i);
+        gpointer val = g_hash_table_lookup(htSize, key);
 	    struct group_same_size *g = (struct group_same_size *)val;
 
         if (g->arr->len < 2)
             continue; // nothing to see here
 
-        long long int size = atoll(p);
-        char *name = p + 13;
         if (dostatus) {
             done_groups++;
-            fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", done_groups, work_groups, size, g->arr->len, name);
+            fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", done_groups, work_groups, key->size, g->arr->len, key->name != NULL ? key->name : "");
         }
 
-        dump_array(p, val, &totals);
+        dump_array(key, val, &totals);
         if (dostatus)
             fprintf(stderr, "\t totals: duplicates %5u candidates %5u\n", totals.duplicates, totals.candidates);
     }
