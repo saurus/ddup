@@ -65,9 +65,12 @@ enum eta_bucket {
 
 struct eta_state {
     gint64 started;
+    guint64 files_done[ETA_BUCKET_COUNT];
+    guint64 candidates_done[ETA_BUCKET_COUNT];
     guint64 work_done[ETA_BUCKET_COUNT];
     gint64 time_done[ETA_BUCKET_COUNT];
-    guint64 work_left[ETA_BUCKET_COUNT];
+    guint64 hash_left[ETA_BUCKET_COUNT];
+    guint64 compare_left[ETA_BUCKET_COUNT];
 };
 
 // default formatting output
@@ -389,42 +392,76 @@ static enum eta_bucket eta_bucket_for_size(long long size)
 	return ETA_BIG;
 }
 
-/* Rough work proxy: one unit per file plus one per 4 KiB. */
-static guint64 eta_work_for_group(const struct group_same_size *g)
+/* Partial hashes read at most HASH_BUFFER_SIZE bytes per file. */
+static guint64 eta_hash_work_for_group(const struct group_same_size *g)
 {
 	guint64 files = g->arr->len;
-	guint64 bytes = files * (guint64)g->key.size;
+	guint64 size = (guint64)g->key.size;
+	guint64 hashed = size < HASH_BUFFER_SIZE ? size : HASH_BUFFER_SIZE;
 
-	return files + bytes / HASH_BUFFER_SIZE;
+	return files + (files * hashed) / HASH_BUFFER_SIZE;
+}
+
+/* Comparison work is estimated from files in multi-file hash buckets. */
+static guint64 eta_compare_work_for_files(guint64 files, long long size)
+{
+	return files + (files * (guint64)size) / HASH_BUFFER_SIZE;
+}
+
+static int eta_nearest_measured_bucket(const struct eta_state *eta, int bucket)
+{
+	int nearest = -1;
+
+	for (int i = 0; i < ETA_BUCKET_COUNT; i++) {
+		if (eta->time_done[i] <= 0)
+			continue;
+		if (nearest < 0 || abs(i - bucket) < abs(nearest - bucket))
+			nearest = i;
+	}
+	return nearest;
+}
+
+static double eta_rate(const struct eta_state *eta, int bucket)
+{
+	int nearest = eta_nearest_measured_bucket(eta, bucket);
+
+	if (nearest < 0)
+		return 0;
+	return eta->work_done[nearest] /
+	       ((double)eta->time_done[nearest] / 1000000.0);
+}
+
+static double eta_candidate_ratio(const struct eta_state *eta, int bucket)
+{
+	int nearest = eta_nearest_measured_bucket(eta, bucket);
+
+	if (nearest >= 0 && eta->files_done[nearest] > 0)
+		return (double)eta->candidates_done[nearest] /
+		       eta->files_done[nearest];
+	return 1.0;
 }
 
 static void eta_print(const struct eta_state *eta)
 {
-	guint64 total_work = 0;
-	gint64 total_time = 0;
-	double global_rate = 0;
 	double seconds = 0;
 	double elapsed = (g_get_monotonic_time() - eta->started) / 1000000.0;
 
 	for (int i = 0; i < ETA_BUCKET_COUNT; i++) {
-		total_work += eta->work_done[i];
-		total_time += eta->time_done[i];
-	}
-	if (total_time > 0)
-		global_rate = total_work / ((double)total_time / 1000000.0);
+		double rate;
+		double candidate_ratio;
+		double remaining;
 
-	for (int i = 0; i < ETA_BUCKET_COUNT; i++) {
-		double rate = global_rate;
-
-		if (eta->work_left[i] == 0)
+		if (eta->hash_left[i] == 0 && eta->compare_left[i] == 0)
 			continue;
-		if (eta->time_done[i] > 0)
-			rate = eta->work_done[i] / ((double)eta->time_done[i] / 1000000.0);
+		rate = eta_rate(eta, i);
 		if (rate <= 0) {
 			fprintf(stderr, "\t elapsed %.1f s eta: collecting...\n", elapsed);
 			return;
 		}
-		seconds += eta->work_left[i] / rate;
+		candidate_ratio = eta_candidate_ratio(eta, i);
+		remaining = eta->hash_left[i] +
+		            candidate_ratio * eta->compare_left[i];
+		seconds += remaining / rate;
 	}
 	fprintf(stderr, "\t elapsed %.1f s eta ~ %.1f s\n", elapsed, seconds);
 }
@@ -551,9 +588,12 @@ int main(int argc, char **argv)
             gpointer val = g_hash_table_lookup(htSize, g_ptr_array_index(l, i));
             struct group_same_size *g = (struct group_same_size *)val;
             if (g->arr->len >= 2) {
+                enum eta_bucket bucket = eta_bucket_for_size(g->key.size);
+
                 work_groups++;
-                eta.work_left[eta_bucket_for_size(g->key.size)] +=
-                    eta_work_for_group(g);
+                eta.hash_left[bucket] += eta_hash_work_for_group(g);
+                eta.compare_left[bucket] +=
+                    eta_compare_work_for_files(g->arr->len, g->key.size);
             }
         }
     }
@@ -573,18 +613,26 @@ int main(int argc, char **argv)
             fprintf(stderr, "%8u/%u size %8lld (%5u): %s\t", done_groups, work_groups, key->size, g->arr->len, key->name != NULL ? key->name : "");
         }
 
+        unsigned int candidates_before = totals.candidates;
         gint64 start = 0;
         if (dostatus)
             start = g_get_monotonic_time();
         dump_array(key, val, &totals);
         if (dostatus) {
             enum eta_bucket bucket = eta_bucket_for_size(g->key.size);
-            guint64 work = eta_work_for_group(g);
+            guint64 hash_work = eta_hash_work_for_group(g);
+            guint64 compare_work =
+                eta_compare_work_for_files(g->arr->len, g->key.size);
+            guint64 candidates = totals.candidates - candidates_before;
             gint64 elapsed = g_get_monotonic_time() - start;
 
-            eta.work_done[bucket] += work;
+            eta.files_done[bucket] += g->arr->len;
+            eta.candidates_done[bucket] += candidates;
+            eta.work_done[bucket] += hash_work +
+                eta_compare_work_for_files(candidates, g->key.size);
             eta.time_done[bucket] += elapsed;
-            eta.work_left[bucket] -= work;
+            eta.hash_left[bucket] -= hash_work;
+            eta.compare_left[bucket] -= compare_work;
 
             fprintf(stderr, "\t totals: duplicates %5u candidates %5u", totals.duplicates, totals.candidates);
             eta_print(&eta);
